@@ -1,0 +1,4 @@
+# Python 3.11+ (reported numbers: CPython 3.13.18; also verified on 3.14.6, Anaconda)
+matplotlib>=3.7
+notebook>=7.0
+jupyterlab>=4.0
