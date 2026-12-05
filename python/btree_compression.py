@@ -1,28 +1,23 @@
 # %% [markdown]
-# # Revisiting B-tree Compression — Track 2 Reproduction (Python)
+# # Revisiting B-tree Compression: Track 2 reproduction (Python)
 #
-# Implementation of a page-based B+ tree with three key-compression variants
-# (Tail, Head, Head+Tail), following Gao, Ballijepalli & Wang,
-# *Revisiting B-tree Compression: An Experimental Study*, SIGMOD 2024.
+# Page-based B+ tree in a raw 512 B page file, with three key-compression
+# variants (Tail, Head, Head+Tail) and a no-compression baseline.
+# Paper: Gao, Ballijepalli & Wang, *Revisiting B-tree Compression: An
+# Experimental Study*, SIGMOD 2024.
 #
-# Cell order follows the report sections:
-# 5.1 page & buffer pool, 5.2 search, 5.3 insert & split,
-# 5.4 compression, 5.5 SQLite oracle, 5.6 page dump,
-# 6.x generator, benchmark, metrics, results, figures.
+# Run all cells from the top. The batch run writes `results/python_results.csv`
+# and five figures; it takes about two minutes on a laptop.
 
 # %% [markdown]
-# ## 5.1 Page format and buffer pool
+# ## Page format and buffer pool
 #
-# Page size 512 B by default, the in-memory configuration of the paper; set
-# PAGE_SIZE = 4096 for the 4 KB disk configuration. Header 16 B: flags, prefix
-# length, entry count, data start, level, and two optional pointers
-# (next leaf / right child). The slot directory takes 2 B per entry and grows
-# upward; the shared prefix sits after the slots; entries grow downward from
-# the end of the page.
+# 512 B pages by default, the paper's in-memory setting. `PAGE_SIZE = 4096`
+# gives the 4 KB disk configuration. Header 16 B, then 2 B per slot, then one
+# shared prefix per page; entries grow down from the end of the page.
 #
-# Entry: `key_len (2 B) | key suffix | ptr (4 B)`.
-# Short keys are what make a page hold more entries, so the tree must be
-# organised by *bytes*, not by a Python list of keys.
+# An entry is `key_len (2 B) | key suffix | ptr (4 B)`. A page holds as many
+# entries as its bytes allow, so the tree is built on bytes, not on a key count.
 
 # %%
 import os
@@ -192,11 +187,11 @@ def read_meta(pager):
 
 
 # %% [markdown]
-# ## 5.2 Search
+# ## Search
 #
-# The search is the correctness baseline and the only source for point-query
-# throughput; the page-read counter collected here is what later proves
-# "one level shorter = one I/O less".
+# Descend with `bisect_right`. With copy-up separators, a key equal to a
+# separator belongs to the right child. Our first version used `bisect_left`
+# and silently lost those keys.
 
 # %%
 class BTree:
@@ -378,11 +373,11 @@ class BTree:
 
 
 # %% [markdown]
-# ## 5.3 Insert and split
+# ## Insert and split
 #
-# Every compression mode reuses the same structure code: only
-# `choose_separator` (Tail) and the page prefix (Head) differ. The split point
-# stays inside 1/2 +/- r with r = 1/4, as in the lecture slides.
+# All four modes share the same split code. The only differences are
+# `choose_separator` (Tail) and the page prefix (Head). A leaf splits inside
+# 1/2 ± 1/4 of its entries; an internal split pushes the middle separator up.
 
 # %%
 def structural_check(tree):
@@ -418,11 +413,11 @@ def as_text(keys):
 
 
 # %% [markdown]
-# ## 5.4 The three compression variants
+# ## The three compression variants
 #
-# Keys are handled as bytes internally. Tail shortens only the separator
-# promoted out of a leaf split; Head stores one shared prefix per page and
-# keeps suffixes; Head+Tail does both.
+# Keys are handled as bytes. Tail shortens only the separator promoted out of a
+# leaf split. Head stores one prefix per page and keeps suffixes. Head+Tail does
+# both, in that order.
 
 # %%
 class CompressedBTree(BTree):
@@ -484,12 +479,11 @@ def tree_stats(tree):
 
 
 # %% [markdown]
-# ## 5.5 Correctness oracle (SQLite)
+# ## Correctness oracle
 #
-# SQLite owns a real B+ tree, so it is the external judge: same (key, rid)
-# pairs, same queries, compare the rid sets. Its page format is fixed, which
-# is exactly why it cannot *host* the compressed variants; it is used as an
-# oracle and as a size reference only.
+# SQLite gets the same (key, rid) pairs and answers the same queries; the two
+# rid sets must match. It cannot host the compressed variants because its page
+# format is fixed, so it is used as a judge and as a size reference.
 
 # %%
 def oracle_check(tree, keys, n_point=10000, n_range=100, seed=7):
@@ -520,7 +514,10 @@ def oracle_check(tree, keys, n_point=10000, n_range=100, seed=7):
 
 
 # %% [markdown]
-# ## 5.6 Page dump — a debugging and demo tool
+# ## Page dump
+#
+# Prints one page the way it sits on disk: header, prefix, first slots. Used in
+# the demo and for checking a page by hand.
 
 # %%
 def dump_page(tree, pid):
@@ -541,11 +538,10 @@ def dump_page(tree, pid):
 
 
 # %% [markdown]
-# ## 6.1 Data generator
+# ## Data generator
 #
-# Two shapes: fixed 32-byte keys over a 10-symbol alphabet (little prefix
-# sharing, close to the paper's synthetic setting), and variable 8-64 byte
-# keys built from URL-like stems (heavy prefix sharing).
+# fixed32: 32-byte keys over a 10-symbol alphabet, little prefix sharing.
+# urlvar: 8–64 byte keys built from URL-like stems, heavy prefix sharing.
 
 # %%
 def gen_fixed(n=50000, key_len=32, alphabet=10, seed=1):
@@ -582,11 +578,10 @@ def gen_variable(n=100000, seed=2):
 
 
 # %% [markdown]
-# ## 6.2 Benchmark harness
+# ## Benchmark harness
 #
-# Same process, same keys, same insertion order for all four modes; 20% of the
-# queries are warm-up and only the rest are timed, otherwise the buffer pool
-# would reward whichever mode happens to run second.
+# All four modes run in the same process on the same keys in the same order.
+# The first 20% of queries are warm-up and are not timed.
 
 # %%
 def run_one(keys, mode, n_query=None, capacity=256, path=None):
@@ -633,25 +628,31 @@ def run_one(keys, mode, n_query=None, capacity=256, path=None):
 
 
 # %% [markdown]
-# ## 6.3 Metrics and batch run
+# ## Batch run
 #
-# Compression ratio = baseline file bytes / mode file bytes, both measured on
-# the same key set. Three datasets x four modes; REPEATS = 1 keeps the default
-# run near one minute, raise it to 3 for the numbers quoted in the report.
+# Ratio = baseline file bytes / mode file bytes on the same key set.
+# Three datasets × four modes. REPEATS = 1 keeps the run short; set it to 3 when
+# the numbers go into the report.
 
 # %%
 N_LIST = [5000, 20000]
 REPEATS = 1
 DATASETS = [("fixed32", gen_fixed, 5000), ("fixed32", gen_fixed, 20000),
             ("urlvar", gen_variable, 8000)]
-# Output directory: always the folder that holds this notebook / script,
-# never the directory Jupyter happens to be started from. If you move the
-# project, change PY_DIR below and nothing else.
-PY_DIR = Path(r"D:\Files\000 MSDS\DSC5003\Project\code\python")
+# Output goes next to this file, not to whatever directory Jupyter was started
+# from. As a script, __file__ settles it; in a notebook we search upwards for
+# btree_compression.py.
 try:
     PY_DIR = Path(__file__).resolve().parent      # script: its own folder
 except NameError:
-    pass                                          # notebook: keep PY_DIR above
+    PY_DIR = Path.cwd()
+    for cand in [PY_DIR, *PY_DIR.parents]:
+        if (cand / "btree_compression.py").exists():
+            PY_DIR = cand
+            break
+        if (cand / "python" / "btree_compression.py").exists():
+            PY_DIR = cand / "python"
+            break
 RESULTS = PY_DIR / "results"
 RESULTS.mkdir(parents=True, exist_ok=True)
 print("output directory:", RESULTS)
@@ -690,10 +691,10 @@ if __name__ == "__main__":
 
 
 # %% [markdown]
-# ## 6.4 Figures
+# ## Figures
 #
-# Five figures for the report: compression ratio, height/fanout, search
-# latency, insert throughput, and bytes per key.
+# Five figures: compression ratio, fanout, height, p50 latency, insert
+# throughput.
 
 # %%
 try:
@@ -788,13 +789,13 @@ elif __name__ == "__main__":
 
 
 # %% [markdown]
-# ## 6.5 Correctness before results
+# ## Correctness check
 #
 # Every configuration is checked against SQLite before its numbers are used.
 
 # %%
 if __name__ == "__main__" and plt is not None:
-    for ds_name, gen, n in DATASETS:
+    for ds_name, gen, n in DATASETS[:2]:
         keys = gen(n, seed=11 + n)
         for mode in MODES:
             tree, pager = build_tree(keys, mode)

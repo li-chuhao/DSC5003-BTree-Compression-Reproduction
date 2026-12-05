@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """Build persistent SQLite files so they can be opened in DB Browser.
 
-Usage (from code\\sql):
+Usage (run inside sql/):
     python build_demo_db.py            # all eight: two datasets x four modes
     python build_demo_db.py --ds fixed32 --n 4000 --mode headtail
 
-The files land in code\\sql\\dbs\\ and are NOT produced by btree_sqlite.py,
+The files land in sql/dbs/ and are NOT produced by btree_sqlite.py,
 which uses temporary databases and deletes them after the run.
 """
 
@@ -62,3 +62,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
